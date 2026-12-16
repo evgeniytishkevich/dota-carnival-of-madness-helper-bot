@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Балаган-бот · trace</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e4e2db;
+    --orch: #5b4bc4; --analyst: #1f8a5b; --researcher: #c06414; --err: #b42318;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #9b9a94; --line: #2e2e2b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; white-space: nowrap; }
+  header .sub { color: var(--muted); }
+  header .live { margin-left: auto; font-size: 12px; color: var(--muted); }
+  header .live::before { content: "●"; margin-right: 6px; color: #aaa; }
+  header .live.on::before { color: #1f8a5b; }
+  main { display: grid; grid-template-columns: 320px 1fr; height: calc(100vh - 50px); }
+  aside { border-right: 1px solid var(--line); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  .agent { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--muted)); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  .agent b { display: block; }
+  .agent .model { font: 11px var(--mono); color: var(--muted); }
+  .agent .desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  form { display: flex; gap: 6px; }
+  form input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+  button { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; }
+  button.primary { background: var(--orch); color: #fff; border-color: var(--orch); }
+  .examples button { display: block; width: 100%; text-align: left; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+  #traces { overflow: auto; padding: 16px 20px; display: flex; flex-direction: column-reverse; gap: 16px; }
+  .trace { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .trace > .q { font-weight: 600; margin-bottom: 8px; }
+  .trace > .meta { font: 11px var(--mono); color: var(--muted); margin-bottom: 8px; }
+  .span { border-left: 2px solid var(--c); padding: 2px 0 2px 12px; margin: 6px 0; }
+  .span > .head { font-weight: 600; color: var(--c); font-size: 13px; }
+  .span > .head small { font-weight: 400; color: var(--muted); }
+  .row { font-size: 12.5px; margin: 3px 0; }
+  .row .k { font: 11px var(--mono); color: var(--muted); margin-right: 6px; }
+  .row code { font: 11.5px var(--mono); background: color-mix(in srgb, var(--line) 50%, transparent); padding: 1px 4px; border-radius: 4px; word-break: break-word; }
+  .row.err code { color: var(--err); }
+  .reply { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); white-space: pre-wrap; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Балаган-бот</h1>
+  <span class="sub">Dota 2 · Midway of Madness · Claude Agent SDK (Node) + MCP на Ruby · живой трейс</span>
+  <span class="live" id="live">offline</span>
+</header>
+<main>
+  <aside>
+    <section>
+      <h2>Спросить</h2>
+      <form id="chat"><input id="text" placeholder="Например: что собирать на Лину?" autocomplete="off"><button class="primary">→</button></form>
+    </section>
+    <section class="examples">
+      <h2>Примеры</h2>
+      <button>Кто сейчас самые сильные герои в Балагане?</button>
+      <button>Что собирать на Лину и с кем её лучше брать?</button>
+      <button>Как проходить последнего босса и каких героев под него брать?</button>
+      <button>Сколько у тебя данных и насколько им можно верить?</button>
+    </section>
+    <section><h2>Агенты</h2><div id="agents"></div></section>
+  </aside>
+  <section id="traces"><div class="empty" id="empty">Здесь появится трейс: кто кому что поручил, какие инструменты вызваны, сколько стоило.</div></section>
+</main>
+<script>
+const COLORS = { orchestrator: "var(--orch)", analyst: "var(--analyst)", researcher: "var(--researcher)" };
+const color = (a) => COLORS[a] || "var(--muted)";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const short = (v, n = 160) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s.length > n ? s.slice(0, n) + "…" : s; };
+const toolName = (t) => String(t).replace(/^mcp__(\w+)__/, "$1·");
+
+const traces = new Map(); // trace id -> { events: [] }
+let lastId = 0;
+
+fetch("/api/agents").then((r) => r.json()).then((list) => {
+  document.getElementById("agents").innerHTML = list.map((a) => `
+    <div class="agent" style="--c:${color(a.name)}"><b>${esc(a.name)}</b>
+      <div class="model">${esc(a.model)}</div><div class="desc">${esc(a.description)}</div></div>`).join("");
+});
+
+function connect() {
+  const es = new EventSource("/events?since=" + lastId);
+  const live = document.getElementById("live");
+  es.onopen = () => { live.textContent = "live"; live.classList.add("on"); };
+  es.onerror = () => { live.textContent = "reconnecting"; live.classList.remove("on"); };
+  es.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    lastId = Math.max(lastId, e.id);
+    if (!traces.has(e.trace)) traces.set(e.trace, { events: [] });
+    traces.get(e.trace).events.push(e);
+    render(e.trace);
+  };
+}
+
+function render(id) {
+  document.getElementById("empty")?.remove();
+  const t = traces.get(id);
+  let el = document.getElementById("t-" + id);
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "trace"; el.id = "t-" + id;
+    document.getElementById("traces").appendChild(el);
+  }
+  const ev = t.events;
+  const q = ev.find((e) => e.type === "user_message");
+  const reply = ev.find((e) => e.type === "reply");
+  const result = ev.find((e) => e.type === "result");
+  const subs = ev.filter((e) => e.type === "delegate");
+
+  // spans: main + one per delegate, in order of appearance
+  const spanOrder = ["main", ...subs.map((e) => e.span)];
+  const html = spanOrder.map((span) => {
+    const own = ev.filter((e) => e.span === span && !["user_message", "reply", "result", "subagent_start", "subagent_stop"].includes(e.type));
+    const d = subs.find((e) => e.span === span);
+    const agent = span === "main" ? "orchestrator" : d.agent;
+    const rows = own.map(row).filter(Boolean).join("");
+    const head = span === "main" ? "orchestrator" : `${esc(agent)} <small>← ${esc(d.data.description || "")}</small>`;
+    const parallel = span !== "main" && subs.filter((s) => s.parent === d.parent).length > 1 ? " <small>· параллельно</small>" : "";
+    return `<div class="span" style="--c:${color(agent)}"><div class="head">${head}${parallel}</div>${rows}</div>`;
+  }).join("");
+
+  el.innerHTML = `
+    <div class="q">${esc(q?.data.text)}</div>
+    <div class="meta">${new Date((q || ev[0]).ts).toLocaleTimeString()} · ${subs.length} делегир.
+      ${result ? ` · ${result.data.tokens_known === false ? "токены неизвестны" : `${result.data.requests} LLM-запросов · ${result.data.input} in / ${result.data.output} out токенов`} · ${(result.data.ms / 1000).toFixed(1)} c` : " · выполняется…"}</div>
+    ${html}
+    ${reply ? `<div class="reply">${esc(reply.data.text)}</div>` : ""}`;
+}
+
+function row(e) {
+  const d = e.data;
+  switch (e.type) {
+    case "delegate": return `<div class="row"><span class="k">задача</span>${esc(short(d.task, 300))}</div>`;
+    case "text": return `<div class="row"><span class="k">думает</span>${esc(short(d.text, 300))}</div>`;
+    case "tool_call": return `<div class="row"><span class="k">${d.server ? "server tool" : "tool"}</span><code>${esc(toolName(d.tool))}</code> <code>${esc(short(d.input))}</code></div>`;
+    case "tool_result": return `<div class="row ${d.error ? "err" : ""}"><span class="k">${d.error ? "ошибка" : "результат"}</span><details><summary>${esc(short(d.output, 90))}</summary><code>${esc(d.output)}</code></details></div>`;
+    case "subagent_report": return `<div class="row"><span class="k">отчёт</span>${esc(short(d.output, 400))}</div>`;
+    case "fact_check": return `<div class="row ${d.unsupported.length ? "err" : ""}"><span class="k">проверка чисел</span>${
+      d.stage === "draft" ? "в черновике нет в данных: " : d.unsupported.length ? "так и не подтверждены: " : "после правки все числа из данных"
+    } <code>${esc(d.unsupported.join(", "))}</code></div>`;
+    case "llm_call": return "";
+    case "error": return `<div class="row err"><span class="k">error</span><code>${esc(d.error)}</code></div>`;
+    default: return "";
+  }
+}
+
+function send(text) {
+  fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+}
+document.getElementById("chat").onsubmit = (ev) => {
+  ev.preventDefault();
+  const i = document.getElementById("text");
+  if (i.value.trim()) send(i.value.trim());
+  i.value = "";
+};
+document.querySelectorAll(".examples button").forEach((b) => (b.onclick = () => send(b.textContent)));
+connect();
+</script>
+</body>
+</html>

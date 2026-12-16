@@ -1,0 +1,17 @@
+services:
+  # Pulls Midway of Madness runs from OpenDota into data/balagan.sqlite3, every 10 minutes.
+  collector:
+    build: .
+    image: balagan-bot
+    command: ["ruby", "stats/collect.rb", "--loop"]
+    env_file: [{ path: .env, required: false }]
+    volumes: ["./data:/app/data"]
+    restart: unless-stopped
+
+  # Agents (Node + Claude Agent SDK) + Telegram + trace page. Spawns stats/server.rb (Ruby MCP) inside.
+  bot:
+    image: balagan-bot
+    env_file: [{ path: .env, required: false }]
+    volumes: ["./data:/app/data"]
+    ports: ["127.0.0.1:4567:4567"]
+    restart: unless-stopped

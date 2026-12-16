@@ -1,0 +1,4 @@
+source "https://rubygems.org"
+
+gem "mcp", "~> 1.14"
+gem "sqlite3", "~> 2.0"

@@ -1,0 +1,8 @@
+node_modules/
+vendor/
+.bundle/
+data/
+.env
+.DS_Store
+.local/
+docker-compose.override.yml

@@ -1,0 +1,3 @@
+{
+  "_comment": "Midway of Madness event items are missing from OpenDota constants. Add 'id': 'Name' pairs here as they get identified (e.g. from in-game screenshots). Unknown ones show as 'event item #id'."
+}
